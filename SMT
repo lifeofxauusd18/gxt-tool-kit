@@ -1,354 +1,569 @@
 //@version=6
-indicator("Clean SMT (Swing + Multi-TF)", shorttitle="Clean SMT", overlay=true, max_lines_count=500, max_labels_count=500)
+indicator("SMT + SSMT MTF", shorttitle = "SMT/SSMT MTF", overlay = true, max_labels_count = 500, max_lines_count = 500)
 
-// ═══════════════════════════════════════════════════════════════
-// CLEAN SMT MARKING
-//  • Thin line between the two swing points that diverged
-//  • Text at the CENTER of the line:  TF on row 1, ASSET(S) on row 2
-//  • Bearish text sits above the line, bullish text below it
-//  • Several timeframes / assets on the same line share ONE text block
-// ═══════════════════════════════════════════════════════════════
+// =====================================================================================
+//  The chart symbol is compared with up to 4 correlated assets.
+//  SMT  (swing divergence)           -> SOLID  lines
+//  SSMT (previous-cycle divergence)  -> DOTTED lines (90m and above only)
+//  SMT and SSMT share the SAME timeframe rows, colours and on/off ticks.
+//  A mark is drawn when some of the symbols take a level and the others do not.
+//  Labels: one per mark at the new swing, "tf/tf" over "took/did not" asset names.
+// =====================================================================================
 
-const string G_A = "Correlated Assets"
-const string G_S = "Swing SMT (chart timeframe)"
-const string G_Q = "SSMT Timeframes"
-const string G_V = "Visuals"
-const string G_N = "Display Names (optional short names)"
+const string TZ = "America/New_York"
 
-// ─────────────── Assets ───────────────
-use1 = input.bool(true,  "Asset 1", group=G_A, inline="a1")
-sym1 = input.symbol("CME_MINI:ES1!", "", group=G_A, inline="a1")
-inv1 = input.bool(false, "↕ Inverse", group=G_A, inline="a1", tooltip="ON: asset is inversely correlated — SMT fires when it moves in the SAME direction as the main chart.")
-use2 = input.bool(true,  "Asset 2", group=G_A, inline="a2")
-sym2 = input.symbol("CBOT_MINI:YM1!", "", group=G_A, inline="a2")
-inv2 = input.bool(false, "↕ Inverse", group=G_A, inline="a2")
-use3 = input.bool(true,  "Asset 3", group=G_A, inline="a3")
-sym3 = input.symbol("CME_MINI:RTY1!", "", group=G_A, inline="a3")
-inv3 = input.bool(false, "↕ Inverse", group=G_A, inline="a3")
-use4 = input.bool(true,  "Asset 4", group=G_A, inline="a4")
-sym4 = input.symbol("TVC:DXY", "", group=G_A, inline="a4")
-inv4 = input.bool(true,  "↕ Inverse", group=G_A, inline="a4")
+const string INV_TIP = "Tick for an asset that moves opposite to the chart (for example DXY against EURUSD). A new low on that asset then counts as a new high."
 
-// ─────────────── Swing SMT ───────────────
-showSwing   = input.bool(true, "Show Swing SMT", group=G_S)
-swingLeft   = input.int(2, "Left bars (C1 side)", minval=1, group=G_S)
-swingRight  = input.int(1, "Right bars (C3 side)", minval=1, group=G_S)
-tolTicks    = input.int(2, "Equal H/L tolerance (ticks)", minval=0, group=G_S, tooltip="Highs/lows within this tolerance count as EQUAL → no SMT.")
-allowFlip   = input.bool(true, "Also flag LH-vs-HH flavor", group=G_S)
-swingOnlyTf = input.bool(true, "Only when chart TF is an enabled TF below", group=G_S, tooltip="ON: swing SMT is drawn only if the chart timeframe is ticked in SSMT Timeframes.")
+const string G_ASSET = "1. CORRELATED ASSETS ___________________"
+const string G_SMT   = "2. TIMEFRAMES (SMT + SSMT) ___________________"
+const string G_CALC  = "CALCULATION"
 
-// ─────────────── SSMT timeframes ───────────────
-showSSMT = input.bool(true, "Show SSMT", group=G_Q)
-en1  = input.bool(true,  "TF 1",  group=G_Q, inline="t1")
-rawTf1 = input.string("15m", "", options=["1m","3m","5m","15m","30m","45m","90m","1h","2h","3h","4h","6h","7h","8h","12h","1D","1W","1M"], group=G_Q, inline="t1")
-en2  = input.bool(true,  "TF 2",  group=G_Q, inline="t2")
-rawTf2 = input.string("30m", "", options=["1m","3m","5m","15m","30m","45m","90m","1h","2h","3h","4h","6h","7h","8h","12h","1D","1W","1M"], group=G_Q, inline="t2")
-en3  = input.bool(true,  "TF 3",  group=G_Q, inline="t3")
-rawTf3 = input.string("90m", "", options=["1m","3m","5m","15m","30m","45m","90m","1h","2h","3h","4h","6h","7h","8h","12h","1D","1W","1M"], group=G_Q, inline="t3")
-en4  = input.bool(true,  "TF 4",  group=G_Q, inline="t4")
-rawTf4 = input.string("1h", "", options=["1m","3m","5m","15m","30m","45m","90m","1h","2h","3h","4h","6h","7h","8h","12h","1D","1W","1M"], group=G_Q, inline="t4")
-en5  = input.bool(true,  "TF 5",  group=G_Q, inline="t5")
-rawTf5 = input.string("4h", "", options=["1m","3m","5m","15m","30m","45m","90m","1h","2h","3h","4h","6h","7h","8h","12h","1D","1W","1M"], group=G_Q, inline="t5")
-en6  = input.bool(true,  "TF 6",  group=G_Q, inline="t6")
-rawTf6 = input.string("6h", "", options=["1m","3m","5m","15m","30m","45m","90m","1h","2h","3h","4h","6h","7h","8h","12h","1D","1W","1M"], group=G_Q, inline="t6")
-en7  = input.bool(true,  "TF 7",  group=G_Q, inline="t7")
-rawTf7 = input.string("7h", "", options=["1m","3m","5m","15m","30m","45m","90m","1h","2h","3h","4h","6h","7h","8h","12h","1D","1W","1M"], group=G_Q, inline="t7")
-en8  = input.bool(true,  "TF 8",  group=G_Q, inline="t8")
-rawTf8 = input.string("1D", "", options=["1m","3m","5m","15m","30m","45m","90m","1h","2h","3h","4h","6h","7h","8h","12h","1D","1W","1M"], group=G_Q, inline="t8")
-en9  = input.bool(true,  "TF 9",  group=G_Q, inline="t9")
-rawTf9 = input.string("1W", "", options=["1m","3m","5m","15m","30m","45m","90m","1h","2h","3h","4h","6h","7h","8h","12h","1D","1W","1M"], group=G_Q, inline="t9")
-en10 = input.bool(true,  "TF 10", group=G_Q, inline="t10")
-rawTf10 = input.string("1M", "", options=["1m","3m","5m","15m","30m","45m","90m","1h","2h","3h","4h","6h","7h","8h","12h","1D","1W","1M"], group=G_Q, inline="t10")
+// ------------------------------ 1. Correlated assets ------------------------------
+autoDetect = input.bool(true, "Auto Detect Correlated Assets", tooltip = "On: for NQ / ES / YM / RTY (and MNQ / MES / MYM / M2K) the other index futures fill Assets 1-3 automatically, same contract month as the chart. Any slot auto-detect cannot fill uses the symbol typed in its box. Off: only the typed symbols are used.", group = G_ASSET)
+use1   = input.bool(true, "Use Asset 1", inline = "a1", group = G_ASSET)
+sym1In = input.symbol("CME_MINI:ES1!", "", inline = "a1", group = G_ASSET)
+inv1   = input.bool(false, "Inverse", inline = "a1", tooltip = INV_TIP, group = G_ASSET)
+use2   = input.bool(true, "Use Asset 2", inline = "a2", group = G_ASSET)
+sym2In = input.symbol("CBOT_MINI:YM1!", "", inline = "a2", group = G_ASSET)
+inv2   = input.bool(false, "Inverse", inline = "a2", tooltip = INV_TIP, group = G_ASSET)
+use3   = input.bool(false, "Use Asset 3", inline = "a3", group = G_ASSET)
+sym3In = input.symbol("CME_MINI:RTY1!", "", inline = "a3", group = G_ASSET)
+inv3   = input.bool(false, "Inverse", inline = "a3", tooltip = INV_TIP, group = G_ASSET)
+use4   = input.bool(false, "Use Asset 4", inline = "a4", group = G_ASSET)
+sym4In = input.symbol("CME_MINI:NQ1!", "", inline = "a4", group = G_ASSET)
+inv4   = input.bool(false, "Inverse", inline = "a4", tooltip = INV_TIP, group = G_ASSET)
 
-// ─────────────── Visuals ───────────────
-lineCol  = input.color(#dbdbdb, "Line", group=G_V, inline="v1")
-lineW    = input.int(1, "Width", minval=1, maxval=4, group=G_V, inline="v1")
-txtCol   = input.color(color.black, "Text", group=G_V, inline="v2")
-txtSize  = input.string(size.tiny, "", options=[size.tiny, size.small, size.normal], group=G_V, inline="v2")
-showLbl  = input.bool(true, "Show text", group=G_V)
-maxRows  = input.int(5, "Max timeframes per text block", minval=1, maxval=12, group=G_V)
-maxDraw  = input.int(100, "Max SMT marks kept", minval=10, maxval=120, group=G_V)
+// ------------------------------ 2. Timeframes (SMT + SSMT) ------------------------
+showSMT = input.bool(true, "Show SMT", tooltip = "Solid lines. Swing highs/lows built from each timeframe's own candles. The timeframe rows below are shared with SSMT (dotted, 90m and above).", group = G_SMT)
+sm1On  = input.bool(true, "TF 1", inline = "s1", group = G_SMT)
+sm1Tf  = input.string("15m", "", options = ["5m", "15m", "30m", "45m", "1h", "90m", "2h", "3h", "4h", "6h", "7h", "8h", "12h", "1D", "1W", "1M"], inline = "s1", group = G_SMT)
+sm2On  = input.bool(true, "TF 2", inline = "s2", group = G_SMT)
+sm2Tf  = input.string("30m", "", options = ["5m", "15m", "30m", "45m", "1h", "90m", "2h", "3h", "4h", "6h", "7h", "8h", "12h", "1D", "1W", "1M"], inline = "s2", group = G_SMT)
+sm3On  = input.bool(true, "TF 3", inline = "s3", group = G_SMT)
+sm3Tf  = input.string("90m", "", options = ["5m", "15m", "30m", "45m", "1h", "90m", "2h", "3h", "4h", "6h", "7h", "8h", "12h", "1D", "1W", "1M"], inline = "s3", group = G_SMT)
+sm4On  = input.bool(true, "TF 4", inline = "s4", group = G_SMT)
+sm4Tf  = input.string("1h", "", options = ["5m", "15m", "30m", "45m", "1h", "90m", "2h", "3h", "4h", "6h", "7h", "8h", "12h", "1D", "1W", "1M"], inline = "s4", group = G_SMT)
+sm5On  = input.bool(true, "TF 5", inline = "s5", group = G_SMT)
+sm5Tf  = input.string("4h", "", options = ["5m", "15m", "30m", "45m", "1h", "90m", "2h", "3h", "4h", "6h", "7h", "8h", "12h", "1D", "1W", "1M"], inline = "s5", group = G_SMT)
+sm6On  = input.bool(true, "TF 6", inline = "s6", group = G_SMT)
+sm6Tf  = input.string("6h", "", options = ["5m", "15m", "30m", "45m", "1h", "90m", "2h", "3h", "4h", "6h", "7h", "8h", "12h", "1D", "1W", "1M"], inline = "s6", group = G_SMT)
+sm7On  = input.bool(true, "TF 7", inline = "s7", group = G_SMT)
+sm7Tf  = input.string("7h", "", options = ["5m", "15m", "30m", "45m", "1h", "90m", "2h", "3h", "4h", "6h", "7h", "8h", "12h", "1D", "1W", "1M"], inline = "s7", group = G_SMT)
+sm8On  = input.bool(true, "TF 8", inline = "s8", group = G_SMT)
+sm8Tf  = input.string("1D", "", options = ["5m", "15m", "30m", "45m", "1h", "90m", "2h", "3h", "4h", "6h", "7h", "8h", "12h", "1D", "1W", "1M"], inline = "s8", group = G_SMT)
+sm9On  = input.bool(true, "TF 9", inline = "s9", group = G_SMT)
+sm9Tf  = input.string("1W", "", options = ["5m", "15m", "30m", "45m", "1h", "90m", "2h", "3h", "4h", "6h", "7h", "8h", "12h", "1D", "1W", "1M"], inline = "s9", group = G_SMT)
+sm10On  = input.bool(true, "TF 10", inline = "s10", group = G_SMT)
+sm10Tf  = input.string("1M", "", options = ["5m", "15m", "30m", "45m", "1h", "90m", "2h", "3h", "4h", "6h", "7h", "8h", "12h", "1D", "1W", "1M"], inline = "s10", group = G_SMT)
 
-nm1 = input.string("", "Asset 1 name", group=G_N)
-nm2 = input.string("", "Asset 2 name", group=G_N)
-nm3 = input.string("", "Asset 3 name", group=G_N)
-nm4 = input.string("", "Asset 4 name", group=G_N)
+// ------------------------------ 3. Calculation ------------------------------------
+calcBars = input.int(1000, "Calculated bars", minval = 1, tooltip = "Number of most recent chart bars the indicator calculates SMT / SSMT on. Lower = faster. Raise it if higher timeframes (1D / 1W / 1M) need more history to form swings.", group = G_CALC)
 
-// ═══════════════════════════════════════════════════════════════
-// TYPES
-// ═══════════════════════════════════════════════════════════════
-type SwingState
-    float mh  = na
-    float ch  = na
-    int   mhT = na
-    float ml  = na
-    float cl  = na
-    int   mlT = na
+// ------------------------------- Fixed values (no inputs) -------------------------
+showSSMT   = true       // SSMT on for every ticked timeframe of 90m and above
+maxShown   = 60         // most recent marks kept on the chart
+lineWidth  = 1
+markColor  = color.black   // all SMT and SSMT lines and labels
+skipBreak  = true       // ignore the 17:00-18:00 NY futures break
+pairWindow = 1          // asset match window (bars)
+maxGapBars = 30         // max gap between swings (bars of that timeframe)
+sl1  = 5
+sl2  = 5
+sl3  = 3
+sl4  = 4
+sl5  = 3
+sl6  = 3
+sl7  = 3
+sl8  = 3
+sl9  = 2
+sl10 = 2
 
-type HtfAcc
-    float runH  = na
-    int   runHT = na
-    float runL  = na
-    int   runLT = na
-    float curH  = na
-    int   curHT = na
-    float curL  = na
-    int   curLT = na
-    float prevH  = na
-    int   prevHT = na
-    float prevL  = na
-    int   prevLT = na
+// ------------------------------------------ Types ---------------------------------------
+type PBar
+    int          t0
+    float        chHi
+    float        chLo
+    int          hiT
+    int          loT
+    array<float> hi
+    array<float> lo
 
-// ═══════════════════════════════════════════════════════════════
-// HELPERS
-// ═══════════════════════════════════════════════════════════════
-var line[]   smtLines = array.new<line>()
-var label[]  txtLbls  = array.new<label>()
-var bool[]   txtDir   = array.new<bool>()     // true = bearish (text above)
+type Swing
+    float        price
+    array<float> assetPrice
+    int          t
+    bool         used
 
-f_short(string s) =>
-    parts = str.split(s, ":")
-    string r = array.get(parts, array.size(parts) - 1)
-    str.endswith(r, "USD") and str.length(r) > 3 ? str.substring(r, 0, str.length(r) - 3) : r
+type Mark
+    int    id
+    int    rank
+    bool   ssmt
+    bool   alive
+    string tag
+    string took
+    string kept
+    string tip
+    int    x1
+    float  y1
+    int    x
+    float  y
+    line   ln
+    label  lb
+    label  lbL
 
-f_tfName(string tf) =>
-    int sec = timeframe.in_seconds(tf)
-    string r = ""
-    if sec < 86400
-        int m = int(sec / 60)
-        r := m % 60 == 0 ? str.tostring(int(m / 60)) + "h" : str.tostring(m) + "m"
-    else if sec < 604800
-        r := str.tostring(int(sec / 86400)) + "D"
-    else if sec < 2592000
-        r := str.tostring(int(sec / 604800)) + "W"
+type Side
+    bool on
+    bool dead
+    Mark mk
+
+type TF
+    string       tag
+    int          rank
+    int          sec
+    float        mins
+    bool         smtOn
+    bool         ssmtOn
+    bool         run
+    int          len
+    color        col
+    int          key
+    PBar         cur
+    PBar         prev
+    array<PBar>  hist
+    Swing        lastHigh
+    Swing        lastLow
+    Side         up
+    Side         dn
+
+type State
+    int seq
+    int smtBear
+    int smtBull
+    int ssmtBear
+    int ssmtBull
+
+// ---------------------------------------- Helpers ---------------------------------------
+color clear = color.new(color.black, 100)
+
+labelSz() => size.small
+
+priceText(float p) => str.tostring(p, format.mintick)
+
+labelSec(string l) =>
+    switch l
+        "5m"  => 300
+        "15m" => 900
+        "30m" => 1800
+        "45m" => 2700
+        "1h"  => 3600
+        "90m" => 5400
+        "2h"  => 7200
+        "3h"  => 10800
+        "4h"  => 14400
+        "6h"  => 21600
+        "7h"  => 25200
+        "8h"  => 28800
+        "12h" => 43200
+        "1D"  => 86400
+        "1W"  => 604800
+        "1M"  => 2592000
+        => 900
+
+cleanName(string s) => str.replace_all(array.last(str.split(s, ":")), "1!", "")
+
+lookbackMs = 7 * 86400000   // keep marks from the last week
+
+// ------------------------------------- Time / periods -----------------------------------
+dayNum      = int(math.floor(time_tradingday / 86400000.0))
+minuteOfDay = hour(time, TZ) * 60 + minute(time, TZ)
+sinceOpen   = (minuteOfDay - 1080 + 1440) % 1440
+paused      = skipBreak and timeframe.isintraday and minuteOfDay >= 1020 and minuteOfDay < 1080
+weekKey     = int((dayNum + 3) / 7)
+monthKey    = year(time_tradingday, "UTC") * 12 + month(time_tradingday, "UTC")
+inCalc      = last_bar_index - bar_index < calcBars   // only the most recent "Calculated bars" are processed
+
+// ------------------------------------ Correlated assets ---------------------------------
+famMajor  = array.from("NQ", "ES", "YM", "RTY")
+famMicro  = array.from("MNQ", "MES", "MYM", "M2K")
+isMajor   = famMajor.includes(syminfo.root)
+isMicro   = famMicro.includes(syminfo.root)
+autoRoots = array.new<string>()
+if isMajor or isMicro
+    fam = isMajor ? famMajor : famMicro
+    for r in fam
+        if r != syminfo.root
+            autoRoots.push(r)
+
+autoSym(int j) =>
+    string out = ""
+    if j < autoRoots.size()
+        string root = autoRoots.get(j)
+        string ex = (root == "YM" or root == "MYM") ? "CBOT_MINI" : "CME_MINI"
+        string contract = array.last(str.split(syminfo.tickerid, ":"))
+        out := ex + ":" + str.replace(contract, syminfo.root, root)
+    out
+
+slotSym(int j, string manualSym) =>
+    string a = autoDetect ? autoSym(j) : ""
+    a != "" ? a : manualSym
+
+slotName(int j, string sym) => (autoDetect and j < autoRoots.size()) ? autoRoots.get(j) : cleanName(sym)
+
+// an asset is "self" when it is the chart symbol, even from another exchange (e.g. FOREXCOM:XAUUSD on an OANDA:XAUUSD chart)
+isSelf(string sym) =>
+    string nm = cleanName(sym)
+    sym == syminfo.tickerid or nm == syminfo.ticker or nm == syminfo.root or nm == cleanName(syminfo.ticker)
+
+asym1 = slotSym(0, sym1In)
+asym2 = slotSym(1, sym2In)
+asym3 = slotSym(2, sym3In)
+asym4 = slotSym(3, sym4In)
+act1  = use1 and asym1 != "" and not isSelf(asym1)
+act2  = use2 and asym2 != "" and not isSelf(asym2)
+act3  = use3 and asym3 != "" and not isSelf(asym3)
+act4  = use4 and asym4 != "" and not isSelf(asym4)
+
+[ph1, pl1] = request.security(act1 ? asym1 : syminfo.tickerid, timeframe.period, [high, low], ignore_invalid_symbol = true)
+[ph2, pl2] = request.security(act2 ? asym2 : syminfo.tickerid, timeframe.period, [high, low], ignore_invalid_symbol = true)
+[ph3, pl3] = request.security(act3 ? asym3 : syminfo.tickerid, timeframe.period, [high, low], ignore_invalid_symbol = true)
+[ph4, pl4] = request.security(act4 ? asym4 : syminfo.tickerid, timeframe.period, [high, low], ignore_invalid_symbol = true)
+
+// inverse assets are negated and flipped, so "new high" always means "took the level"
+float a1h = act1 ? (inv1 ? -pl1 : ph1) : na
+float a1l = act1 ? (inv1 ? -ph1 : pl1) : na
+float a2h = act2 ? (inv2 ? -pl2 : ph2) : na
+float a2l = act2 ? (inv2 ? -ph2 : pl2) : na
+float a3h = act3 ? (inv3 ? -pl3 : ph3) : na
+float a3l = act3 ? (inv3 ? -ph3 : pl3) : na
+float a4h = act4 ? (inv4 ? -pl4 : ph4) : na
+float a4l = act4 ? (inv4 ? -ph4 : pl4) : na
+
+bh     = array.from(high, a1h, a2h, a3h, a4h)
+bl     = array.from(low, a1l, a2l, a3l, a4l)
+actArr = array.from(true, act1, act2, act3, act4)
+invArr = array.from(false, inv1, inv2, inv3, inv4)
+names  = array.from(syminfo.root, slotName(0, sym1In), slotName(1, sym2In), slotName(2, sym3In), slotName(3, sym4In))
+
+// ----------------------------------------- State ----------------------------------------
+var st    = State.new(0, -1, -1, -1, -1)
+var array<Mark> marks = array.new<Mark>()
+var array<TF>   tfs   = array.new<TF>()
+
+inViewT(int t) => t >= last_bar_time - lookbackMs
+
+// ------------------------------------ Label merging -------------------------------------
+// One label per mark, at the new swing: "tf" on the first line, then "took/did not" asset names, centred on the line.
+// Left of "/" = assets that TOOK the level, right of "/" = assets that did NOT.
+// Labels sitting on the same point are merged into one ("tf/tf").
+mergeAt(int x, float y) =>
+    int n = marks.size()
+    array<Mark> ms = array.new<Mark>()
+    array<bool> isR = array.new<bool>()
+    array<int> rks = array.new<int>()
+    if n > 0
+        for k = 0 to n - 1
+            Mark m = marks.get(k)
+            if m.x == x and m.y == y
+                ms.push(m)
+                isR.push(true)
+                rks.push(m.rank * 2 + (m.ssmt ? 1 : 0))
+    if ms.size() > 0
+        array<int> ord = rks.sort_indices()
+        string tfTxt = ""
+        string nmTxt = ""
+        string firstNm = ""
+        bool sameNm = true
+        string tipAll = ""
+        label head = na
+        for i = 0 to ms.size() - 1
+            int j = ord.get(i)
+            Mark m = ms.get(j)
+            bool r = isR.get(j)
+            label lbx = m.lb
+            string names = m.took + "/" + m.kept
+            tfTxt += (tfTxt == "" ? "" : "/") + m.tag
+            nmTxt += (nmTxt == "" ? "" : " | ") + names
+            if i == 0
+                firstNm := names
+            else if names != firstNm
+                sameNm := false
+            tipAll += (tipAll == "" ? "" : "\n\n") + m.tip
+            if na(head)
+                head := lbx
+            else
+                lbx.set_text("")
+        string nmShow = sameNm ? firstNm : nmTxt
+        string txt = tfTxt + (str.replace_all(str.replace_all(nmShow, "/", ""), " | ", "") == "" ? "" : "\n" + nmShow)
+        head.set_text(txt)
+        head.set_tooltip(tipAll)
+    true
+
+makeMark(TF s, bool ssmt, bool atHigh, int t1, float p1, int t2, float p2, string took, string kept, string tip) =>
+    st.seq := st.seq + 1
+    line ln = line.new(t1, p1, t2, p2, xloc = xloc.bar_time, color = s.col, style = ssmt ? line.style_dotted : line.style_solid, width = lineWidth)
+    int cx = int((t1 + t2) / 2)
+    float cy = (p1 + p2) / 2
+    label lb = label.new(cx, cy, "", xloc = xloc.bar_time, color = clear, style = atHigh ? label.style_label_down : label.style_label_up, textcolor = s.col, size = labelSz(), tooltip = tip, text_font_family = font.family_monospace, textalign = text.align_center)
+    Mark m = Mark.new(st.seq, s.rank, ssmt, true, s.tag, took, kept, tip, t1, p1, cx, cy, ln, lb, na)
+    marks.push(m)
+    if marks.size() > maxShown
+        Mark old = marks.shift()
+        old.ln.delete()
+        old.lb.delete()
+        old.alive := false
+        mergeAt(old.x, old.y)
+    mergeAt(cx, cy)
+    m
+
+updateMark(Mark m, int t2, float p2, string took, string kept, string tip) =>
+    if m.alive and (t2 != m.ln.get_x2() or p2 != m.ln.get_y2() or took != m.took or kept != m.kept)
+        int ox = m.x
+        float oy = m.y
+        int nx = int((m.x1 + t2) / 2)
+        float ny = (m.y1 + p2) / 2
+        m.ln.set_xy2(t2, p2)
+        m.lb.set_xy(nx, ny)
+        m.x := nx
+        m.y := ny
+        m.took := took
+        m.kept := kept
+        m.tip := tip
+        mergeAt(ox, oy)
+        mergeAt(nx, ny)
+    true
+
+removeMark(Mark m) =>
+    int idx = -1
+    int n = marks.size()
+    if n > 0
+        for k = 0 to n - 1
+            if idx == -1 and marks.get(k).id == m.id
+                idx := k
+    if idx >= 0
+        marks.remove(idx)
+    if m.alive
+        m.ln.delete()
+        m.lb.delete()
+        m.alive := false
+    mergeAt(m.x, m.y)
+    true
+
+// ---------------------------------- Period aggregation ----------------------------------
+keyFor(TF s) =>
+    int k = 0
+    if s.sec >= 2000000
+        k := monthKey
+    else if s.sec >= 604800
+        k := weekKey
+    else if s.sec >= 86400
+        k := dayNum
     else
-        r := str.tostring(int(sec / 2592000)) + "M"
-    r
+        k := dayNum * 128 + int(sinceOpen / s.mins)
+    k
 
-f_tfStr(string s) =>
-    int n = int(str.tonumber(str.substring(s, 0, str.length(s) - 1)))
-    string suf = str.substring(s, str.length(s) - 1)
-    suf == "m" ? str.tostring(n) : suf == "h" ? str.tostring(n * 60) : s
+newPBar() => PBar.new(time, high, low, time, time, bh.copy(), bl.copy())
 
-tf1  = f_tfStr(rawTf1)
-tf2  = f_tfStr(rawTf2)
-tf3  = f_tfStr(rawTf3)
-tf4  = f_tfStr(rawTf4)
-tf5  = f_tfStr(rawTf5)
-tf6  = f_tfStr(rawTf6)
-tf7  = f_tfStr(rawTf7)
-tf8  = f_tfStr(rawTf8)
-tf9  = f_tfStr(rawTf9)
-tf10 = f_tfStr(rawTf10)
+extendBar(PBar p) =>
+    if high > p.chHi
+        p.chHi := high
+        p.hiT := time
+    if low < p.chLo
+        p.chLo := low
+        p.loT := time
+    for k = 0 to 4
+        float v = bh.get(k)
+        if not na(v)
+            float cv = p.hi.get(k)
+            p.hi.set(k, na(cv) ? v : math.max(cv, v))
+        float w = bl.get(k)
+        if not na(w)
+            float cw = p.lo.get(k)
+            p.lo.set(k, na(cw) ? w : math.min(cw, w))
+    true
 
-f_move(float curr, float prev, float tol) =>
-    curr > prev + tol ? 1 : curr < prev - tol ? -1 : 0
+// ------------------------------------------ SMT -----------------------------------------
+assetExt(TF s, int k, bool atHigh) =>
+    int n = s.len
+    int w = math.min(pairWindow, n)
+    float e = na
+    for i = n - w to n + w
+        float v = atHigh ? s.hist.get(i).hi.get(k) : s.hist.get(i).lo.get(k)
+        if not na(v)
+            e := na(e) ? v : atHigh ? math.max(e, v) : math.min(e, v)
+    e
 
-f_div(int mMove, int cMove, bool inv, bool flip, int classic) =>
-    int cm = inv ? -cMove : cMove
-    mMove != 0 and cm != 0 and mMove * cm == -1 and (flip or mMove == classic)
+onSwing(TF s, int dir, PBar c) =>
+    bool atHigh = dir == -1
+    int t = atHigh ? c.hiT : c.loT
+    float price = atHigh ? c.chHi : c.chLo
+    array<float> ap = array.new<float>(5, na)
+    for k = 0 to 4
+        ap.set(k, assetExt(s, k, atHigh))
+    Swing cur = Swing.new(price, ap, t, false)
+    Swing prev = atHigh ? s.lastHigh : s.lastLow
+    if not na(prev)
+        if (not prev.used) and (t - prev.t <= maxGapBars * s.sec * 1000)
+            string broke = atHigh ? " higher high " : " lower low "
+            string held  = atHigh ? " lower high " : " higher low "
+            string took = ""
+            string kept = ""
+            string tookL = ""
+            string keptL = ""
+            string detail = ""
+            for k = 0 to 4
+                float nowP = ap.get(k)
+                float oldP = prev.assetPrice.get(k)
+                if actArr.get(k) and not na(nowP) and not na(oldP)
+                    bool didBreak = atHigh ? nowP > oldP : nowP < oldP
+                    if didBreak
+                        took += (took == "" ? "" : "+") + names.get(k)
+                        if k > 0
+                            tookL += (tookL == "" ? "" : "+") + names.get(k)
+                    else
+                        kept += (kept == "" ? "" : "+") + names.get(k)
+                        if k > 0
+                            keptL += (keptL == "" ? "" : "+") + names.get(k)
+                    float shownOld = invArr.get(k) ? -oldP : oldP
+                    float shownNow = invArr.get(k) ? -nowP : nowP
+                    detail += "\n" + names.get(k) + (didBreak ? broke : held) + priceText(shownOld) + " > " + priceText(shownNow)
+            if took != "" and kept != ""
+                string pairs = took + "/" + kept
+                cur.used := true
+                if inViewT(t)
+                    string tip = (atHigh ? "Bearish" : "Bullish") + " SMT [" + s.tag + "]\nTook it: " + took + "\nDid not: " + kept + detail
+                    makeMark(s, false, atHigh, prev.t, prev.price, t, price, tookL, keptL, tip)
+                if atHigh
+                    st.smtBear := bar_index
+                else
+                    st.smtBull := bar_index
+                alert((atHigh ? "Bearish" : "Bullish") + " SMT " + s.tag + " " + pairs + " on " + syminfo.tickerid, alert.freq_once_per_bar_close)
+    if atHigh
+        s.lastHigh := cur
+    else
+        s.lastLow := cur
+    true
 
-// Draws one SMT mark: line + text centered on the line (above for bearish, below for bullish).
-f_draw(int x1, float y1, int x2, float y2, bool above, string tfTxt, string pair) =>
-    // 1) line (skipped if an identical line already exists)
-    bool dupLine = false
-    int nl = array.size(smtLines)
-    if nl > 0
-        for i = math.max(0, nl - 40) to nl - 1
-            line l0 = array.get(smtLines, i)
-            if line.get_x1(l0) == x1 and line.get_y1(l0) == y1 and line.get_x2(l0) == x2 and line.get_y2(l0) == y2
-                dupLine := true
-    if not dupLine
-        ln = line.new(x1, y1, x2, y2, xloc=xloc.bar_time, color=lineCol, style=line.style_solid, width=lineW)
-        array.push(smtLines, ln)
-        while array.size(smtLines) > maxDraw
-            line.delete(array.shift(smtLines))
+detectSwings(TF s) =>
+    int n = s.len
+    if s.hist.size() == 2 * n + 1
+        PBar c = s.hist.get(n)
+        bool isHigh = true
+        bool isLow = true
+        for j = 1 to n
+            PBar lft = s.hist.get(n - j)
+            PBar rgt = s.hist.get(n + j)
+            if lft.chHi >= c.chHi or rgt.chHi > c.chHi
+                isHigh := false
+            if lft.chLo <= c.chLo or rgt.chLo < c.chLo
+                isLow := false
+        if isHigh
+            onSwing(s, -1, c)
+        if isLow
+            onSwing(s, 1, c)
+    true
 
-    // 2) text block at the CENTER of the line
-    //    format:  TF
-    //             ASSET (several assets on the same TF share one row)
-    if showLbl
-        int   mx = x1 + int((x2 - x1) / 2)
-        float my = (y1 + y2) / 2
-        bool merged = false
-        int nb = array.size(txtLbls)
-        if nb > 0
-            for i = math.max(0, nb - 40) to nb - 1
-                label lb = array.get(txtLbls, i)
-                if not merged and array.get(txtDir, i) == above and label.get_x(lb) == mx and label.get_y(lb) == my
-                    string[] rows = str.split(label.get_text(lb), "\n")
-                    bool found = false
-                    for r = 0 to array.size(rows) - 1 by 2
-                        if not found and array.get(rows, r) == tfTxt
-                            string assets = array.get(rows, r + 1)
-                            if not str.contains(" " + assets + " ", " " + pair + " ")
-                                array.set(rows, r + 1, assets + " " + pair)
-                            found := true
-                    if not found and array.size(rows) < maxRows * 2
-                        array.push(rows, tfTxt)
-                        array.push(rows, pair)
-                    label.set_text(lb, array.join(rows, "\n"))
-                    merged := true
-        if not merged
-            lb2 = label.new(mx, my, tfTxt + "\n" + pair, xloc=xloc.bar_time,
-                 style=above ? label.style_label_down : label.style_label_up,
-                 color=color.new(color.white, 100), textcolor=txtCol, size=txtSize, textalign=text.align_center)
-            array.push(txtLbls, lb2)
-            array.push(txtDir, above)
-            while array.size(txtLbls) > maxDraw
-                label.delete(array.shift(txtLbls))
-                array.shift(txtDir)
-
-f_swing(SwingState s, bool use, bool inv, float mPH, float mPL, float cPH, float cPL, int pT, float cTick, string nm) =>
-    bool bear = false
-    bool bull = false
-    if use and barstate.isconfirmed
-        float tolM = tolTicks * syminfo.mintick
-        float tolC = tolTicks * cTick
-        if not na(mPH) and not na(cPH)
-            if not na(s.mh) and not na(s.ch)
-                if f_div(f_move(mPH, s.mh, tolM), f_move(cPH, s.ch, tolC), inv, allowFlip, 1)
-                    bear := true
-                    f_draw(s.mhT, s.mh, pT, mPH, true, f_tfName(timeframe.period), nm)
-            s.mh := mPH
-            s.ch := cPH
-            s.mhT := pT
-        if not na(mPL) and not na(cPL)
-            if not na(s.ml) and not na(s.cl)
-                if f_div(f_move(mPL, s.ml, tolM), f_move(cPL, s.cl, tolC), inv, allowFlip, -1)
-                    bull := true
-                    f_draw(s.mlT, s.ml, pT, mPL, false, f_tfName(timeframe.period), nm)
-            s.ml := mPL
-            s.cl := cPL
-            s.mlT := pT
-    [bear, bull]
-
-f_acc(HtfAcc a, float h, float l, bool newCandle) =>
-    if barstate.isconfirmed and not na(h) and not na(l)
-        if newCandle
-            a.prevH := a.curH
-            a.prevHT := a.curHT
-            a.prevL := a.curL
-            a.prevLT := a.curLT
-            a.curH := a.runH
-            a.curHT := a.runHT
-            a.curL := a.runL
-            a.curLT := a.runLT
-            a.runH := h
-            a.runHT := time
-            a.runL := l
-            a.runLT := time
-        else
-            if na(a.runH) or h > a.runH
-                a.runH := h
-                a.runHT := time
-            if na(a.runL) or l < a.runL
-                a.runL := l
-                a.runLT := time
-
-f_ssmt(HtfAcc m, HtfAcc c, bool use, bool inv, float cTick, string tfTxt, string pair) =>
-    bool bear = false
-    bool bull = false
-    if use and barstate.isconfirmed and not na(m.prevH) and not na(c.prevH) and not na(m.curH) and not na(c.curH)
-        float tolM = tolTicks * syminfo.mintick
-        float tolC = tolTicks * cTick
-        bool bearDiv = f_div(f_move(m.curH, m.prevH, tolM), f_move(c.curH, c.prevH, tolC), inv, allowFlip, 1)
-        bool bullDiv = f_div(f_move(m.curL, m.prevL, tolM), f_move(c.curL, c.prevL, tolC), inv, allowFlip, -1)
-        if bearDiv
-            bear := true
-            f_draw(m.prevHT, m.prevH, m.curHT, m.curH, true, tfTxt, pair)
-        else if bullDiv
-            bull := true
-            f_draw(m.prevLT, m.prevL, m.curLT, m.curL, false, tfTxt, pair)
-    [bear, bull]
-
-// ═══════════════════════════════════════════════════════════════
-// DATA (1 tuple security call per asset)
-// ═══════════════════════════════════════════════════════════════
-f_get(string sym) =>
-    request.security(sym, timeframe.period, [high, low, syminfo.mintick], barmerge.gaps_off, barmerge.lookahead_off)
-
-[c1h, c1l, c1t] = f_get(sym1)
-[c2h, c2l, c2t] = f_get(sym2)
-[c3h, c3l, c3t] = f_get(sym3)
-[c4h, c4l, c4t] = f_get(sym4)
-
-n1 = nm1 != "" ? nm1 : f_short(sym1)
-n2 = nm2 != "" ? nm2 : f_short(sym2)
-n3 = nm3 != "" ? nm3 : f_short(sym3)
-n4 = nm4 != "" ? nm4 : f_short(sym4)
-
-// ═══════════════════════════════════════════════════════════════
-// SWING SMT
-// ═══════════════════════════════════════════════════════════════
-int chartSec = timeframe.in_seconds(timeframe.period)
-bool swingTfOn = not swingOnlyTf or (en1 and timeframe.in_seconds(tf1) == chartSec) or (en2 and timeframe.in_seconds(tf2) == chartSec) or (en3 and timeframe.in_seconds(tf3) == chartSec) or (en4 and timeframe.in_seconds(tf4) == chartSec) or (en5 and timeframe.in_seconds(tf5) == chartSec) or (en6 and timeframe.in_seconds(tf6) == chartSec) or (en7 and timeframe.in_seconds(tf7) == chartSec) or (en8 and timeframe.in_seconds(tf8) == chartSec) or (en9 and timeframe.in_seconds(tf9) == chartSec) or (en10 and timeframe.in_seconds(tf10) == chartSec)
-
-var SwingState sw1 = SwingState.new()
-var SwingState sw2 = SwingState.new()
-var SwingState sw3 = SwingState.new()
-var SwingState sw4 = SwingState.new()
-
-float mPH = ta.pivothigh(high, swingLeft, swingRight)
-float mPL = ta.pivotlow(low,  swingLeft, swingRight)
-int   pT  = time[swingRight]
-
-[sb1, su1] = f_swing(sw1, showSwing and swingTfOn and use1, inv1, mPH, mPL, c1h[swingRight], c1l[swingRight], pT, c1t, n1)
-[sb2, su2] = f_swing(sw2, showSwing and swingTfOn and use2, inv2, mPH, mPL, c2h[swingRight], c2l[swingRight], pT, c2t, n2)
-[sb3, su3] = f_swing(sw3, showSwing and swingTfOn and use3, inv3, mPH, mPL, c3h[swingRight], c3l[swingRight], pT, c3t, n3)
-[sb4, su4] = f_swing(sw4, showSwing and swingTfOn and use4, inv4, mPH, mPL, c4h[swingRight], c4l[swingRight], pT, c4t, n4)
-
-// ═══════════════════════════════════════════════════════════════
-// MULTI-TIMEFRAME SSMT
-//   Index layout: accs[tfIdx * 5 + k], k = 0 main, 1..4 assets
-// ═══════════════════════════════════════════════════════════════
-var HtfAcc[] accs = array.new<HtfAcc>()
-var int[]    lastT = array.new<int>(10, na)
-if barstate.isfirst
-    for j = 0 to 49
-        array.push(accs, HtfAcc.new())
-
-tfs  = array.from(tf1, tf2, tf3, tf4, tf5, tf6, tf7, tf8, tf9, tf10)
-ens  = array.from(en1, en2, en3, en4, en5, en6, en7, en8, en9, en10)
-tms  = array.from(time(tf1), time(tf2), time(tf3), time(tf4), time(tf5), time(tf6), time(tf7), time(tf8), time(tf9), time(tf10))
-
-useA  = array.from(use1, use2, use3, use4)
-invA  = array.from(inv1, inv2, inv3, inv4)
-tickA = array.from(c1t, c2t, c3t, c4t)
-nameA = array.from(n1, n2, n3, n4)
-hiA   = array.from(high, c1h, c2h, c3h, c4h)
-loA   = array.from(low,  c1l, c2l, c3l, c4l)
-
-bool ssBear = false
-bool ssBull = false
-string badTfs = ""
-
-for i = 0 to 9
-    string tf = array.get(tfs, i)
-    bool valid = array.get(ens, i) and timeframe.in_seconds(tf) >= chartSec
-    if array.get(ens, i) and not valid
-        badTfs += f_tfName(tf) + " "
-    int tNow  = array.get(tms, i)
-    int tLast = array.get(lastT, i)
-    bool closed = not na(tNow) and not na(tLast) and tNow != tLast
-    if showSSMT and valid
+// ------------------------------------------ SSMT ----------------------------------------
+checkSSMT(TF s, int dir) =>
+    bool atHigh = dir == -1
+    Side sd = atHigh ? s.up : s.dn
+    PBar pv = s.prev
+    PBar cv = s.cur
+    if not na(pv) and not sd.dead
+        float prevP = atHigh ? pv.chHi : pv.chLo
+        float ext   = atHigh ? cv.chHi : cv.chLo
+        int prevT   = atHigh ? pv.hiT : pv.loT
+        int extT    = atHigh ? cv.hiT : cv.loT
+        string took = ""
+        string kept = ""
+        string tookL = ""
+        string keptL = ""
         for k = 0 to 4
-            f_acc(array.get(accs, i * 5 + k), array.get(hiA, k), array.get(loA, k), closed)
-        for a = 0 to 3
-            [b, u] = f_ssmt(array.get(accs, i * 5), array.get(accs, i * 5 + a + 1), closed and array.get(useA, a), array.get(invA, a), array.get(tickA, a), f_tfName(tf), array.get(nameA, a))
-            ssBear := ssBear or b
-            ssBull := ssBull or u
-    if barstate.isconfirmed and not na(tNow)
-        array.set(lastT, i, tNow)
+            if actArr.get(k)
+                float aPrev = atHigh ? pv.hi.get(k) : pv.lo.get(k)
+                float aExt  = atHigh ? cv.hi.get(k) : cv.lo.get(k)
+                if not na(aPrev) and not na(aExt)
+                    bool didTake = atHigh ? aExt > aPrev : aExt < aPrev
+                    if didTake
+                        took += (took == "" ? "" : "+") + names.get(k)
+                        if k > 0
+                            tookL += (tookL == "" ? "" : "+") + names.get(k)
+                    else
+                        kept += (kept == "" ? "" : "+") + names.get(k)
+                        if k > 0
+                            keptL += (keptL == "" ? "" : "+") + names.get(k)
+        bool diverged = took != "" and kept != ""
+        string pairs = took + "/" + kept
+        string tip = (atHigh ? "Bearish" : "Bullish") + " SSMT [" + s.tag + "]\nPrevious " + (atHigh ? "high " : "low ") + priceText(prevP) + "\nTook it: " + took + "\nDid not: " + kept
+        if sd.on and not diverged
+            if not na(sd.mk)
+                removeMark(sd.mk)
+            sd.on := false
+            sd.dead := true
+        else if sd.on and diverged
+            if not na(sd.mk)
+                updateMark(sd.mk, extT, ext, tookL, keptL, tip)
+        else if (not sd.on) and diverged
+            sd.on := true
+            if inViewT(extT)
+                sd.mk := makeMark(s, true, atHigh, prevT, prevP, extT, ext, tookL, keptL, tip)
+            if atHigh
+                st.ssmtBear := bar_index
+            else
+                st.ssmtBull := bar_index
+            alert((atHigh ? "Bearish" : "Bullish") + " SSMT " + s.tag + " " + pairs + " on " + syminfo.tickerid, alert.freq_once_per_bar_close)
+    true
 
-// ═══════════════════════════════════════════════════════════════
-// STATUS + ALERTS
-// ═══════════════════════════════════════════════════════════════
-var table tbl = table.new(position.bottom_right, 1, 1)
-if barstate.islast
-    table.cell(tbl, 0, 0, showSSMT and badTfs != "" ? "SSMT skipped (TF below chart TF): " + badTfs : "", text_color=color.orange, text_size=size.small)
+// --------------------------------------- Setup TFs --------------------------------------
+// One TF object per row. It runs SMT (solid) and, for 90m and above, SSMT (dotted) with the same timeframe and colour.
+newTF(string lbl, bool on, int len, color col) =>
+    int sec = labelSec(lbl)
+    int chartSec = timeframe.in_seconds()
+    bool fits = sec >= 86400 ? sec >= chartSec : (timeframe.isintraday and sec >= chartSec and sec % chartSec == 0)
+    bool sOn  = on and showSMT
+    bool ssOn = on and showSSMT and sec >= 5400
+    TF.new(tag = lbl, rank = int(sec / 60), sec = sec, mins = sec / 60.0, smtOn = sOn, ssmtOn = ssOn, run = fits and (sOn or ssOn), len = len, col = col, hist = array.new<PBar>(), up = Side.new(), dn = Side.new())
 
-alertcondition(sb1 or sb2 or sb3 or sb4, "Swing SMT Bearish", "Bearish Swing SMT on {{ticker}}")
-alertcondition(su1 or su2 or su3 or su4, "Swing SMT Bullish", "Bullish Swing SMT on {{ticker}}")
-alertcondition(ssBear, "SSMT Bearish", "Bearish SSMT on {{ticker}}")
-alertcondition(ssBull, "SSMT Bullish", "Bullish SSMT on {{ticker}}")
+if barstate.isfirst
+    tfs.push(newTF(sm1Tf, sm1On, sl1, markColor))
+    tfs.push(newTF(sm2Tf, sm2On, sl2, markColor))
+    tfs.push(newTF(sm3Tf, sm3On, sl3, markColor))
+    tfs.push(newTF(sm4Tf, sm4On, sl4, markColor))
+    tfs.push(newTF(sm5Tf, sm5On, sl5, markColor))
+    tfs.push(newTF(sm6Tf, sm6On, sl6, markColor))
+    tfs.push(newTF(sm7Tf, sm7On, sl7, markColor))
+    tfs.push(newTF(sm8Tf, sm8On, sl8, markColor))
+    tfs.push(newTF(sm9Tf, sm9On, sl9, markColor))
+    tfs.push(newTF(sm10Tf, sm10On, sl10, markColor))
+
+// ------------------------------------------ Engine --------------------------------------
+if barstate.isconfirmed and not paused and inCalc
+    for s in tfs
+        if s.run
+            int k = keyFor(s)
+            if na(s.key) or k != s.key
+                if not na(s.cur)
+                    s.prev := s.cur
+                    s.hist.push(s.cur)
+                    if s.hist.size() > 2 * s.len + 1
+                        s.hist.shift()
+                    if s.smtOn
+                        detectSwings(s)
+                s.cur := newPBar()
+                s.key := k
+                s.up.on := false
+                s.up.dead := false
+                s.up.mk := na
+                s.dn.on := false
+                s.dn.dead := false
+                s.dn.mk := na
+            else
+                extendBar(s.cur)
+            if s.ssmtOn
+                checkSSMT(s, -1)
+                checkSSMT(s, 1)
+
+// ------------------------------------------ Alerts --------------------------------------
+alertcondition(st.smtBear == bar_index, "SMT - Bearish (any TF)", "Bearish SMT on {{ticker}} at {{close}}")
+alertcondition(st.smtBull == bar_index, "SMT - Bullish (any TF)", "Bullish SMT on {{ticker}} at {{close}}")
+alertcondition(st.ssmtBear == bar_index, "SSMT - Bearish (any TF)", "Bearish SSMT on {{ticker}} at {{close}}")
+alertcondition(st.ssmtBull == bar_index, "SSMT - Bullish (any TF)", "Bullish SSMT on {{ticker}} at {{close}}")
